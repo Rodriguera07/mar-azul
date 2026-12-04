@@ -105,9 +105,23 @@ service cloud.firestore {
         && request.resource.data.status == 'open'
         && request.resource.data.openedByUserId == request.auth.uid;
 
+      // As regras do Firestore não conseguem somar os itens pra confirmar o
+      // total (não há laço/reduce na linguagem), então não dá pra validar
+      // aqui que o valor cobrado está matematicamente certo — isso continua
+      // dependendo do app (computeTotals/isPaidInFull) fazer a conta certo.
+      // O que a regra PODE garantir, sem somar nada: depois do primeiro
+      // pagamento, a taxa de serviço e a divisão da conta ficam trancadas —
+      // mesma trava que toggleServiceFee/toggleSplit/setSplitCount já fazem
+      // no app, agora também no servidor, pra um cliente adulterado (chamando
+      // o Firestore direto, sem passar pelo app) não conseguir pular essa
+      // trava e mudar o valor devido depois que alguém já pagou sua parte.
       allow update: if isOrgMember(orgId)
         && (request.resource.data.status != 'closed'
-            || request.resource.data.closedByUserId == request.auth.uid);
+            || request.resource.data.closedByUserId == request.auth.uid)
+        && (resource.data.payments.size() == 0
+            || (request.resource.data.serviceFeeEnabled == resource.data.serviceFeeEnabled
+                && request.resource.data.splitEnabled == resource.data.splitEnabled
+                && request.resource.data.splitCount == resource.data.splitCount));
 
       allow delete: if isOrgAdmin(orgId) && resource.data.status == 'closed';
     }
@@ -115,11 +129,16 @@ service cloud.firestore {
     // Vendas fechadas — histórico permanente, não editável nem apagável pelo
     // app. Quem assina o fechamento (closedByUserId) precisa ser o próprio
     // usuário autenticado, para o histórico de vendas não poder ser forjado
-    // em nome de outra pessoa.
+    // em nome de outra pessoa. Mesma limitação do comentário acima: a regra
+    // não consegue recalcular o total a partir dos itens, então não prova
+    // que o valor está certo — só bloqueia o caso mais grosseiro (fechar com
+    // total maior que zero sem nenhum pagamento registrado; mesa sem item
+    // nenhum fecha com total 0 e sem pagamento, isso é esperado).
     match /organizations/{orgId}/closedSales/{saleId} {
       allow read: if isOrgMember(orgId);
       allow create: if isOrgMember(orgId)
-        && request.resource.data.closedByUserId == request.auth.uid;
+        && request.resource.data.closedByUserId == request.auth.uid
+        && (request.resource.data.payments.size() > 0 || request.resource.data.total == 0);
       allow update, delete: if false;
     }
 
