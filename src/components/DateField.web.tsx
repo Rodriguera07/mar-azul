@@ -7,6 +7,7 @@ type Props = {
   value: Date;
   onChange: (date: Date) => void;
   maximumDate?: Date;
+  minimumDate?: Date;
 };
 
 // `@react-native-community/datetimepicker` não tem build web (só existe o
@@ -21,7 +22,7 @@ function toInputValue(date: Date) {
   return `${y}-${m}-${d}`;
 }
 
-export function DateField({ value, onChange, maximumDate }: Props) {
+export function DateField({ value, onChange, maximumDate, minimumDate }: Props) {
   return (
     <View style={styles.field}>
       <Ionicons name="calendar-outline" size={15} color={colors.textMuted} />
@@ -29,6 +30,7 @@ export function DateField({ value, onChange, maximumDate }: Props) {
         type="date"
         value={toInputValue(value)}
         max={maximumDate ? toInputValue(maximumDate) : undefined}
+        min={minimumDate ? toInputValue(minimumDate) : undefined}
         onChange={(event) => {
           const [y, m, d] = event.target.value.split('-').map(Number);
           if (y && m && d) onChange(new Date(y, m - 1, d));

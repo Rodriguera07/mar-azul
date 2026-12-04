@@ -36,6 +36,7 @@ export function UserManagementScreen({ navigation }: Props) {
   const orgId = useAuthStore((s) => s.user?.orgId ?? null);
   const currentUid = useAuthStore((s) => s.user?.uid);
   const currentUserName = useAuthStore((s) => s.user?.displayName ?? 'Admin');
+  const isAdmin = useAuthStore((s) => s.user?.role === 'admin');
   const { contentStyle } = useResponsiveContent();
 
   const [users, setUsers] = useState<UserProfile[]>([]);
@@ -49,11 +50,11 @@ export function UserManagementScreen({ navigation }: Props) {
   const [resettingUid, setResettingUid] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!orgId) return;
+    if (!orgId || !isAdmin) return;
     return subscribeOrgUsers(orgId, (data) => {
       setUsers([...data].sort((a, b) => a.displayName.localeCompare(b.displayName)));
     });
-  }, [orgId]);
+  }, [orgId, isAdmin]);
 
   const resetForm = () => {
     setName('');
@@ -132,6 +133,32 @@ export function UserManagementScreen({ navigation }: Props) {
       showAlert('Erro', 'Não foi possível atualizar o usuário. Tente novamente.');
     }
   };
+
+  // A tela só fica fora do alcance de quem não é admin por não aparecer no
+  // menu — mas uma sessão já aberta continua montada se o papel do usuário
+  // mudar em tempo real (ex.: outro admin rebaixa essa conta enquanto a tela
+  // está aberta). Sem essa checagem, os handlers e o listener de usuários
+  // continuavam ativos e a pessoa recém-rebaixada mantinha acesso completo.
+  if (!isAdmin) {
+    return (
+      <SafeAreaView style={styles.safeArea} edges={['left', 'right', 'bottom']}>
+        <ScreenBar
+          title="Gerenciar Usuários"
+          onBack={() => {
+            navigation.goBack();
+            navigation.dispatch(DrawerActions.openDrawer());
+          }}
+        />
+        <View style={styles.center}>
+          <EmptyState
+            icon="lock-closed-outline"
+            title="Acesso restrito"
+            subtitle="Seu papel foi alterado. Esta área é exclusiva para administradores."
+          />
+        </View>
+      </SafeAreaView>
+    );
+  }
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['left', 'right', 'bottom']}>
@@ -297,6 +324,7 @@ export function UserManagementScreen({ navigation }: Props) {
 const styles = StyleSheet.create({
   safeArea: { flex: 1, backgroundColor: colors.background },
   flex: { flex: 1 },
+  center: { flex: 1, justifyContent: 'center' },
   header: {
     flexDirection: 'row',
     alignItems: 'center',

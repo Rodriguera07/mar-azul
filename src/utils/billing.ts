@@ -3,7 +3,12 @@ import { OrderItem, Table } from '../types';
 export const SERVICE_FEE_RATE = 0.1;
 export const MIN_SPLIT_COUNT = 2;
 export const MAX_SPLIT_COUNT = 20;
-export const PAID_EPSILON = 0.004; // margem de segurança para comparação de centavos
+// Margem para ruído de ponto flutuante, não para tolerar centavos reais em
+// falta: total e pago já passam por round2 antes de chegar aqui, então a
+// diferença "de verdade" entre eles é sempre 0 ou um múltiplo de 1 centavo —
+// uma margem maior que isso acabaria aceitando uma mesa como paga estando de
+// fato alguns centavos a menos.
+export const PAID_EPSILON = 1e-6;
 
 export function round2(value: number): number {
   return Math.round((value + Number.EPSILON) * 100) / 100;

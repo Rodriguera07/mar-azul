@@ -69,6 +69,10 @@ export function DashboardScreen({ navigation }: Props) {
   const logout = useAuthStore((s) => s.logout);
 
   const orgId = usePosStore((s) => s.orgId);
+  // currentDay avança sozinho (ver usePosStore) quando o app fica aberto
+  // virando a meia-noite — usado como dependência abaixo pra "ontem"/semana
+  // não ficarem presos no dia anterior enquanto a tela segue montada.
+  const currentDay = usePosStore((s) => s.currentDay);
   const tables = usePosStore((s) => s.tables);
   const closedSalesToday = usePosStore((s) => s.closedSalesToday);
   const endDay = usePosStore((s) => s.endDay);
@@ -114,7 +118,7 @@ export function DashboardScreen({ navigation }: Props) {
     return () => {
       cancelled = true;
     };
-  }, [orgId]);
+  }, [orgId, currentDay]);
 
   const trendPct =
     yesterdayRevenue && yesterdayRevenue > 0 ? ((revenue - yesterdayRevenue) / yesterdayRevenue) * 100 : null;

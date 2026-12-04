@@ -140,6 +140,13 @@ function withItems(tables: Table[], tableId: string, items: OrderItem[]): Table[
 // dos itens vale (o servidor responde depois do toque, e aplicar a resposta
 // "atrasada" faria a quantidade piscar para trás entre dois toques rápidos).
 const pendingOps = new Map<string, number>();
+// Última escrita de itens em andamento por mesa (encadeada: a próxima espera
+// a anterior terminar). recordPayment/closeTable esperam por essa promise
+// antes de calcular o valor a cobrar ou fechar a mesa — senão, um item
+// lançado um instante antes de pagar/fechar podia ficar de fora da conta (o
+// pagamento/fechamento lia o documento do servidor antes da escrita do item
+// chegar lá).
+const pendingWrites = new Map<string, Promise<unknown>>();
 let lastRemote: Table[] = [];
 
 function mergeRemote(remote: Table[], local: Table[]): Table[] {
@@ -183,23 +190,41 @@ function announceRemoteChanges(prev: Table[], next: Table[], myUid: string) {
 // gravação direta da lista já calculada localmente (que o Firestore enfileira
 // e envia ao reconectar) — o mesmo comportamento de antes, só que sem perder
 // pedidos de outro aparelho quando há rede.
+// Devolve `true` só quando a escrita realmente aplicou a mudança no
+// servidor — chamadores usam isso pra não registrar auditoria/notificar
+// admins sobre algo que não aconteceu de fato (ex.: mesa fechada por outro
+// aparelho um instante antes desta gravação chegar).
 function commitItems(
   orgId: string,
   tableId: string,
   mutate: (items: OrderItem[]) => OrderItem[],
   optimistic: OrderItem[],
   failMessage: string
-) {
+): Promise<boolean> {
   pendingOps.set(tableId, (pendingOps.get(tableId) ?? 0) + 1);
-  mutateTableItems(orgId, tableId, mutate)
+  const prior = pendingWrites.get(tableId) ?? Promise.resolve();
+  const task = prior
+    .catch(() => {})
+    .then(() => mutateTableItems(orgId, tableId, mutate))
+    .then((result) => {
+      if (result === 'ok') return true;
+      // Mesa fechada/removida em outro aparelho entre o toque do usuário e
+      // esta gravação chegar ao servidor: não é uma falha de rede (não
+      // relança), mas também não aplicou — avisa em vez de ficar em silêncio.
+      showAlert('Mesa não está mais aberta', 'Essa alteração não foi salva porque a mesa foi fechada ou removida.');
+      return false;
+    })
     .catch((err: any) => {
       if (err?.code === 'unavailable') {
-        updateTable(orgId, tableId, { items: optimistic }).catch(
-          warnAndAlert('atualizar itens', failMessage)
-        );
-        return;
+        return updateTable(orgId, tableId, { items: optimistic })
+          .then(() => true)
+          .catch((e) => {
+            warnAndAlert('atualizar itens', failMessage)(e);
+            return false;
+          });
       }
       warnAndAlert('atualizar itens', failMessage)(err);
+      return false;
     })
     .finally(() => {
       const left = (pendingOps.get(tableId) ?? 1) - 1;
@@ -215,14 +240,28 @@ function commitItems(
         usePosStore.setState({ tables: mergeRemote(lastRemote, state.tables) });
       }
     });
+  pendingWrites.set(tableId, task);
+  return task;
+}
+
+// recordPayment/closeTable chamam isto antes de ler o documento da mesa, pra
+// não calcular o valor a cobrar (ou fechar) com base num estado que ainda não
+// inclui um item lançado um instante antes.
+function waitPendingWrites(tableId: string): Promise<void> {
+  const pending = pendingWrites.get(tableId);
+  return pending ? pending.then(() => undefined, () => undefined) : Promise.resolve();
 }
 
 let tablesUnsubscribe: Unsubscribe | null = null;
 let closedSalesUnsubscribe: Unsubscribe | null = null;
 let menuUnsubscribe: Unsubscribe | null = null;
+let dayRolloverTimer: ReturnType<typeof setInterval> | null = null;
 // Evita gravar a atualização da tabela duas vezes se o servidor reenviar o
-// documento antes de a primeira gravação terminar.
-let upgradingMenu = false;
+// documento antes de a primeira gravação terminar. Por orgId (não um único
+// booleano): senão, trocar de organização rápido enquanto a gravação da
+// anterior ainda está em andamento fazia a nova organização pular sua
+// própria atualização, pensando que já estava em andamento.
+const upgradingMenuOrgIds = new Set<string>();
 let syncGeneration = 0;
 
 export const usePosStore = create<PosState>((set, get) => ({
@@ -239,11 +278,13 @@ export const usePosStore = create<PosState>((set, get) => ({
     tablesUnsubscribe?.();
     closedSalesUnsubscribe?.();
     menuUnsubscribe?.();
+    if (dayRolloverTimer) clearInterval(dayRolloverTimer);
 
     set({ orgId, currentUser: user, currentDay: formatDateKey() });
 
     lastRemote = [];
     pendingOps.clear();
+    pendingWrites.clear();
     let firstTablesSnapshot = true;
     tablesUnsubscribe = subscribeTables(orgId, (remote) => {
       lastRemote = remote;
@@ -298,6 +339,25 @@ export const usePosStore = create<PosState>((set, get) => ({
           .catch(() => {});
       });
 
+    // Se o app ficar aberto virando a meia-noite sem ninguém encerrar o dia,
+    // a janela de "vendas de hoje" (e currentDay) nunca rolava pra frente —
+    // o Painel continuava somando o dia anterior enquanto os Relatórios, que
+    // calculam "hoje" na hora a partir do relógio, já mostravam outro dia.
+    // Checar a cada minuto é suficiente (o valor só precisa estar certo
+    // quando alguém olhar a tela, não no instante exato da virada).
+    dayRolloverTimer = setInterval(() => {
+      if (generation !== syncGeneration) {
+        if (dayRolloverTimer) clearInterval(dayRolloverTimer);
+        return;
+      }
+      const todayKey = formatDateKey();
+      if (todayKey === get().currentDay) return;
+      set({ currentDay: todayKey });
+      const midnight = new Date();
+      midnight.setHours(0, 0, 0, 0);
+      subscribeSales(midnight.toISOString());
+    }, 60000);
+
     menuUnsubscribe = subscribeMenu(orgId, (items, version, catalog) => {
       if (!items) {
         set({ menuItems: DEFAULT_MENU_ITEMS, menuCatalog: DEFAULT_MENU_CATALOG });
@@ -314,8 +374,8 @@ export const usePosStore = create<PosState>((set, get) => ({
       // deixa de valer. Itens criados pelo admin não são alterados.
       const upgraded = upgradeSavedMenu(hydrated, version, catalog);
       set({ menuItems: upgraded, menuCatalog: catalog });
-      if (options?.isAdmin && !upgradingMenu) {
-        upgradingMenu = true;
+      if (options?.isAdmin && !upgradingMenuOrgIds.has(orgId)) {
+        upgradingMenuOrgIds.add(orgId);
         saveMenu(orgId, upgraded.map(stripImage), PRICE_TABLE_VERSION, catalog)
           .then(() =>
             logAuditEvent({
@@ -328,7 +388,7 @@ export const usePosStore = create<PosState>((set, get) => ({
           )
           .catch((err) => console.warn('[usePosStore] atualizar tabela de preços', err))
           .finally(() => {
-            upgradingMenu = false;
+            upgradingMenuOrgIds.delete(orgId);
           });
       }
     });
@@ -338,14 +398,17 @@ export const usePosStore = create<PosState>((set, get) => ({
     syncGeneration += 1;
     lastRemote = [];
     pendingOps.clear();
+    pendingWrites.clear();
     clearLiveEvents();
     resetSyncStatus();
     tablesUnsubscribe?.();
     closedSalesUnsubscribe?.();
     menuUnsubscribe?.();
+    if (dayRolloverTimer) clearInterval(dayRolloverTimer);
     tablesUnsubscribe = null;
     closedSalesUnsubscribe = null;
     menuUnsubscribe = null;
+    dayRolloverTimer = null;
     set({
       tables: [],
       closedSalesToday: [],
@@ -435,6 +498,10 @@ export const usePosStore = create<PosState>((set, get) => ({
       openedByUserName: currentUser.displayName,
     };
 
+    // Atualização local otimista, como todo outro mutador de mesa: sem ela,
+    // uma navegação imediata para TableDetail (ver OpenTableScreen) podia
+    // achar a mesa "não encontrada" até o snapshot do servidor chegar.
+    set({ tables: [...tables, newTable] });
     setTable(orgId, newTable).catch(warnAndAlert('abrir mesa', 'Não foi possível abrir a mesa'));
     logAuditEvent({
       orgId,
@@ -517,21 +584,26 @@ export const usePosStore = create<PosState>((set, get) => ({
       },
       items,
       'Não foi possível adicionar o item'
-    );
-    logAuditEvent({
-      orgId,
-      userId: currentUser.uid,
-      userName: currentUser.displayName,
-      type: 'items_added',
-      tableId,
-      tableLabel: table.label,
-      detail: `${quantity}x ${menuItem.name}`,
+    ).then((applied) => {
+      // Só registra auditoria/notifica admins se o item realmente entrou na
+      // mesa — senão o log mentia sobre um item que sumiu (mesa fechada em
+      // outro aparelho um instante antes desta escrita chegar).
+      if (!applied) return;
+      logAuditEvent({
+        orgId,
+        userId: currentUser.uid,
+        userName: currentUser.displayName,
+        type: 'items_added',
+        tableId,
+        tableLabel: table.label,
+        detail: `${quantity}x ${menuItem.name}`,
+      });
+      notifyAdmins(
+        orgId,
+        'Itens adicionados',
+        `${currentUser.displayName} adicionou ${quantity}x ${menuItem.name} na mesa ${table.label}.`
+      );
     });
-    notifyAdmins(
-      orgId,
-      'Itens adicionados',
-      `${currentUser.displayName} adicionou ${quantity}x ${menuItem.name} na mesa ${table.label}.`
-    );
   },
 
   incrementItem: (tableId, orderItemId) => {
@@ -593,7 +665,10 @@ export const usePosStore = create<PosState>((set, get) => ({
     const { orgId, tables } = get();
     if (!orgId) return;
     const table = tables.find((t) => t.id === tableId);
-    if (!table) return;
+    // Mesma trava de toggleSplit/setSplitCount: depois do primeiro pagamento,
+    // o total já foi usado para calcular a parcela de quem pagou — mudar a
+    // taxa de serviço agora deixaria a divisão desigual sem aviso nenhum.
+    if (!table || table.payments.length > 0) return;
     updateTable(orgId, tableId, { serviceFeeEnabled: !table.serviceFeeEnabled }).catch(
       warnAndAlert('atualizar taxa de serviço', 'Não foi possível atualizar a taxa de serviço')
     );
@@ -625,6 +700,11 @@ export const usePosStore = create<PosState>((set, get) => ({
     if (!orgId || !currentUser) return { ok: false, fullyPaid: false };
     const table = tables.find((t) => t.id === tableId);
     if (!table) return { ok: false, fullyPaid: false };
+
+    // Espera qualquer item ainda sendo gravado nesta mesa chegar ao servidor
+    // antes de calcular o valor a cobrar — senão um item lançado um instante
+    // antes de pagar podia ficar de fora da conta.
+    await waitPendingWrites(tableId);
 
     // Transação (não o `amount`/`payments` calculados a partir do estado
     // local): o valor da parcela e a checagem de "já está tudo pago" são
@@ -660,6 +740,10 @@ export const usePosStore = create<PosState>((set, get) => ({
     if (!orgId || !currentUser) return 'not-found';
     const table = tables.find((t) => t.id === tableId);
     if (!table) return 'not-found';
+
+    // Mesmo motivo do recordPayment: sem isso, fechar a mesa logo após
+    // lançar um item podia gerar a venda sem aquele item.
+    await waitPendingWrites(tableId);
 
     const saleId = generateId('sale');
     const result = await closeTableTransaction(orgId, tableId, saleId, {

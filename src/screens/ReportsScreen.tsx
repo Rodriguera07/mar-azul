@@ -115,7 +115,7 @@ export function ReportsScreen({ navigation }: Props) {
           <View style={styles.dateRow}>
             <DateField value={startDate} onChange={setStartDate} maximumDate={endDate} />
             <Ionicons name="arrow-forward" size={13} color={colors.textMuted} />
-            <DateField value={endDate} onChange={setEndDate} maximumDate={new Date()} />
+            <DateField value={endDate} onChange={setEndDate} minimumDate={startDate} maximumDate={new Date()} />
           </View>
         )}
 

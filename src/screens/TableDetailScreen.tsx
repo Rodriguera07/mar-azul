@@ -128,7 +128,7 @@ export function TableDetailScreen({ navigation, route }: Props) {
             accessibilityLabel="Taxa de serviço 10%"
             value={table.serviceFeeEnabled}
             onValueChange={() => toggleServiceFee(tableId)}
-            disabled={!isOpen}
+            disabled={!isOpen || splitLocked}
           />
         </View>
 

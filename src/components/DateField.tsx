@@ -10,9 +10,10 @@ type Props = {
   value: Date;
   onChange: (date: Date) => void;
   maximumDate?: Date;
+  minimumDate?: Date;
 };
 
-export function DateField({ value, onChange, maximumDate }: Props) {
+export function DateField({ value, onChange, maximumDate, minimumDate }: Props) {
   const [open, setOpen] = useState(false);
 
   const handleChange = (_event: unknown, selected?: Date) => {
@@ -37,6 +38,7 @@ export function DateField({ value, onChange, maximumDate }: Props) {
           display={Platform.OS === 'ios' ? 'inline' : 'default'}
           onChange={handleChange}
           maximumDate={maximumDate}
+          minimumDate={minimumDate}
         />
       )}
     </>

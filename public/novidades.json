@@ -1,8 +1,11 @@
 {
-  "titulo": "iPhone mais estável",
+  "titulo": "Lembrete de mensalidade e correções de sincronização",
   "itens": [
-    "Tela de entrada não pisca nem treme mais no app instalado no iPhone",
-    "Altura da tela acompanha o aparelho ao voltar do segundo plano ou fechar o teclado",
-    "Menos trabalho escondido em segundo plano, deixando o app mais leve"
+    "Aviso de mensalidade some fora da janela do vencimento e avisa por notificação ao abrir o app",
+    "Corrige item podendo ficar de fora da conta ao lançar e fechar a mesa quase ao mesmo tempo",
+    "Taxa de serviço não pode mais mudar no meio de um pagamento dividido",
+    "Painel e Relatórios não ficam mais desincronizados se o app fica aberto virando o dia",
+    "Login não cai mais sozinho segundos depois de entrar em caso de instabilidade de rede",
+    "Outras correções de sincronização entre telas e organizações"
   ]
 }

@@ -5,7 +5,7 @@ import { ConnectionBanner, LiveToasts } from '../components/LiveStatus';
 import { useAuthStore } from '../context/useAuthStore';
 import { usePosStore } from '../context/usePosStore';
 import { LoginScreen } from '../screens/LoginScreen';
-import { registerForPushNotificationsAsync } from '../services/notifications';
+import { maybeNotifyMensalidadeReminder, registerForPushNotificationsAsync } from '../services/notifications';
 import { colors } from '../theme';
 import { AppDrawer } from './AppDrawer';
 
@@ -26,10 +26,23 @@ export function RootNavigator() {
   useEffect(() => {
     if (uid && orgId && displayName) {
       usePosStore.getState().initOrgSync(orgId, { uid, displayName }, { liveToasts: role !== 'admin', isAdmin: role === 'admin' });
-      registerForPushNotificationsAsync(orgId, uid);
-    } else {
-      usePosStore.getState().teardownOrgSync();
+      // Encadeado após o registro de push: ele é quem solicita a permissão
+      // de notificação, então o lembrete de mensalidade só tenta disparar
+      // depois que essa permissão já foi pedida/concedida. `cancelled` evita
+      // que uma troca rápida de conta (ex.: admin -> staff) no mesmo
+      // dispositivo dispare o lembrete com o `role`/`orgId` da sessão antiga,
+      // já encerrada quando a promise resolve.
+      let cancelled = false;
+      registerForPushNotificationsAsync(orgId, uid).then(() => {
+        if (!cancelled && role === 'admin') {
+          maybeNotifyMensalidadeReminder(orgId, uid);
+        }
+      });
+      return () => {
+        cancelled = true;
+      };
     }
+    usePosStore.getState().teardownOrgSync();
   }, [uid, orgId, displayName, role]);
 
   return (

@@ -28,6 +28,7 @@ import {
   type MenuCatalog,
 } from '../data/menu';
 import { usePosStore } from '../context/usePosStore';
+import { round2 } from '../utils/billing';
 import { useResponsiveContent } from '../hooks/useResponsiveContent';
 import { TabScreenProps } from '../navigation/types';
 import { dashboardPalette } from '../theme/dashboardPalette';
@@ -97,7 +98,7 @@ const MenuItemRow = React.memo(function MenuItemRow({
         <Text style={styles.priceCurrency}>R$</Text>
         <TextInput
           value={item.price ? String(item.price) : ''}
-          onChangeText={(v) => onUpdate(item.id, { price: Number(v.replace(',', '.')) || 0 })}
+          onChangeText={(v) => onUpdate(item.id, { price: round2(Number(v.replace(',', '.')) || 0) })}
           placeholder="0"
           placeholderTextColor={colors.textMuted}
           keyboardType="decimal-pad"

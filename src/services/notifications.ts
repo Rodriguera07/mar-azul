@@ -1,7 +1,9 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import Constants from 'expo-constants';
 import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
 import { auth, isAppleMobileWeb } from '../config/firebase';
+import { getMensalidadeCopy, getMensalidadeStatus } from '../utils/subscriptionReminder';
 import { withTimeout } from '../utils/timeout';
 import { getAdminPushTokens, setUserPushToken, setUserWebPushSubscription } from './firestoreOrg';
 
@@ -111,6 +113,40 @@ export async function registerForPushNotificationsAsync(
     await setUserPushToken(orgId, uid, token);
   } catch (err) {
     console.warn('[notifications] Falha ao registrar push token', err);
+  }
+}
+
+const MENSALIDADE_NOTIFIED_KEY_PREFIX = '@marazul/mensalidade-notificada-em:';
+
+// Lembrete de mensalidade como notificação local, disparado uma vez ao abrir
+// o app (não a cada tela) e só dentro da janela próxima do vencimento — por
+// isso usa a mesma regra do banner (getMensalidadeStatus) em vez de duplicar
+// a lógica. Guarda a data já notificada em AsyncStorage (escopada por
+// orgId+uid) para não repetir várias vezes no mesmo dia a cada reabertura do
+// app, e para que um dispositivo compartilhado entre organizações diferentes
+// não "perca" o aviso de uma por já ter mostrado o da outra.
+export async function maybeNotifyMensalidadeReminder(orgId: string, uid: string): Promise<void> {
+  // expo-notifications não dá suporte a agendamento/apresentação local no
+  // web (só Android/iOS) — no web o lembrete fica só no banner.
+  if (Platform.OS === 'web') return;
+
+  try {
+    const { status, days } = getMensalidadeStatus(new Date());
+    if (status === 'normal') return;
+
+    const storageKey = `${MENSALIDADE_NOTIFIED_KEY_PREFIX}${orgId}:${uid}`;
+    const todayKey = new Date().toISOString().slice(0, 10);
+    const lastNotifiedKey = await AsyncStorage.getItem(storageKey);
+    if (lastNotifiedKey === todayKey) return;
+
+    const { title, subtitle } = getMensalidadeCopy(status, days);
+    await Notifications.scheduleNotificationAsync({
+      content: { title, body: subtitle, sound: 'default' },
+      trigger: null,
+    });
+    await AsyncStorage.setItem(storageKey, todayKey);
+  } catch (err) {
+    console.warn('[notifications] Falha ao notificar lembrete de mensalidade', err);
   }
 }
 

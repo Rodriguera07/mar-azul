@@ -298,18 +298,28 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
   logout: async () => {
     const { user } = get();
-    if (user) {
-      await logAuditEvent({
-        orgId: user.orgId,
-        userId: user.uid,
-        userName: user.displayName,
-        type: 'logout',
-      });
+    try {
+      if (user) {
+        await logAuditEvent({
+          orgId: user.orgId,
+          userId: user.uid,
+          userName: user.displayName,
+          type: 'logout',
+        });
+      }
+      await signOut(auth);
+    } catch (err) {
+      // Mesmo se o signOut falhar (rede instável), o app encerra a sessão
+      // localmente no finally abaixo — senão a tela ficava presa, autenticada,
+      // mas já com os dados da organização limpos (teardownOrgSync corria
+      // antes do signOut terminar).
+      console.warn('[auth] logout falhou', err);
+    } finally {
+      profileUnsubscribe?.();
+      profileUnsubscribe = null;
+      usePosStore.getState().teardownOrgSync();
+      useAuthStore.setState({ status: 'unauthenticated', user: null });
     }
-    profileUnsubscribe?.();
-    profileUnsubscribe = null;
-    usePosStore.getState().teardownOrgSync();
-    await signOut(auth);
   },
 
   changePassword: async (currentPassword, newPassword) => {
@@ -408,8 +418,20 @@ export function initAuthListener(): Unsubscribe {
       useAuthStore.setState({ status: 'unauthenticated', user: null });
       return;
     }
+    // `login()` já autentica e assina o perfil direto, sem esperar por este
+    // listener (ver comentário lá). Esse listener serve para restaurar a
+    // sessão ao abrir o app, não para o próprio fluxo de login — se já
+    // estamos autenticados como esse mesmo uid, repetir a busca aqui só
+    // arrisca uma falha passageira (rede, permissão) desfazer um login que
+    // já tinha dado certo.
+    const alreadyAuthenticated = () => {
+      const current = useAuthStore.getState();
+      return current.status === 'authenticated' && current.user?.uid === firebaseUser.uid;
+    };
+    if (alreadyAuthenticated()) return;
     try {
       const pointer = await fetchPointerWithRetry(firebaseUser.uid);
+      if (alreadyAuthenticated()) return;
       if (!pointer) {
         await signOut(auth);
         useAuthStore.setState({ status: 'unauthenticated', user: null });
@@ -421,6 +443,7 @@ export function initAuthListener(): Unsubscribe {
       // uma rejeição de promise não tratada e deixava a sessão travada em
       // "loading" para sempre, sem cair de volta no login.
       console.warn('[auth] listener falhou ao buscar ponteiro do usuário', err);
+      if (alreadyAuthenticated()) return;
       useAuthStore.setState({ status: 'unauthenticated', user: null });
     }
   });
