@@ -1,30 +1,51 @@
 import { Ionicons } from '@expo/vector-icons';
-import React, { useState } from 'react';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import React, { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { useAuthStore } from '../context/useAuthStore';
 import { colors, font, radius, spacing } from '../theme';
 import { getMensalidadeCopy, getMensalidadeStatus, MensalidadeStatus } from '../utils/subscriptionReminder';
 
 // Aviso de mensalidade do app: a assinatura vence todo dia 02. Fica oculto na
-// maior parte do mês e só aparece na janela próxima do vencimento (ver
-// getMensalidadeStatus), ganhando urgência (cor + texto) conforme a data se
-// aproxima, chega ou passa.
+// maior parte do mês e só aparece no dia 01, avisando que o vencimento está
+// próximo (ver getMensalidadeStatus).
 const STATUS_STYLE: Record<
   Exclude<MensalidadeStatus, 'normal'>,
   { bg: string; border: string; iconBg: string; iconFg: string; fg: string; icon: keyof typeof Ionicons.glyphMap }
 > = {
-  today: { bg: colors.coralMuted, border: `${colors.coral}33`, iconBg: colors.coral, iconFg: colors.white, fg: colors.coral, icon: 'alert-circle' },
-  overdue: { bg: colors.coralMuted, border: `${colors.coral}33`, iconBg: colors.coral, iconFg: colors.white, fg: colors.coral, icon: 'alert-circle' },
   upcoming: { bg: colors.sandMuted, border: `${colors.sand}33`, iconBg: colors.sand, iconFg: colors.white, fg: colors.sand, icon: 'calendar' },
 };
 
+const DISMISSED_KEY_PREFIX = '@marazul/mensalidade-dispensada-em:';
+
 export function SubscriptionReminderBanner() {
-  const [dismissed, setDismissed] = useState(false);
+  const orgId = useAuthStore((s) => s.user?.orgId);
+  const uid = useAuthStore((s) => s.user?.uid);
   const { status, days } = getMensalidadeStatus(new Date());
+  const [dismissed, setDismissed] = useState(false);
+
+  const todayKey = new Date().toISOString().slice(0, 10);
+  const storageKey = orgId && uid ? `${DISMISSED_KEY_PREFIX}${orgId}:${uid}` : null;
+
+  // Dispensar precisa "grudar": sem persistir, o aviso voltava toda vez que
+  // o app era fechado e reaberto no mesmo dia 01. Guarda a data já dispensada
+  // (escopada por orgId+uid) e só volta a mostrar no próximo dia de aviso.
+  useEffect(() => {
+    if (status === 'normal' || !storageKey) return;
+    AsyncStorage.getItem(storageKey).then((value) => {
+      if (value === todayKey) setDismissed(true);
+    });
+  }, [status, storageKey, todayKey]);
 
   if (dismissed || status === 'normal') return null;
 
   const style = STATUS_STYLE[status];
   const { title, subtitle } = getMensalidadeCopy(status, days);
+
+  const handleDismiss = () => {
+    setDismissed(true);
+    if (storageKey) AsyncStorage.setItem(storageKey, todayKey).catch(() => {});
+  };
 
   return (
     <View style={[styles.card, { backgroundColor: style.bg, borderColor: style.border }]}>
@@ -44,7 +65,7 @@ export function SubscriptionReminderBanner() {
         accessibilityLabel="Dispensar aviso de mensalidade"
         accessibilityRole="button"
         hitSlop={8}
-        onPress={() => setDismissed(true)}
+        onPress={handleDismiss}
       >
         <Ionicons name="close" size={16} color={colors.textMuted} />
       </Pressable>
