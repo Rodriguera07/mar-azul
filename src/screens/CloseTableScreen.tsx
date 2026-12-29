@@ -9,6 +9,7 @@ import { MissingTable } from '../components/MissingTable';
 import { ConfirmModal } from '../components/ConfirmModal';
 import { PaymentMethodButton } from '../components/PaymentMethodButton';
 import { ScreenBar } from '../components/ScreenBar';
+import { useCriticalFlow } from '../hooks/useCriticalFlow';
 import { useResponsiveContent, widthForColumns } from '../hooks/useResponsiveContent';
 import {
   getNextPaymentAmount,
@@ -41,6 +42,7 @@ const METHOD_META: Record<PaymentMethod, { icon: keyof typeof Ionicons.glyphMap;
 };
 
 export function CloseTableScreen({ navigation, route }: Props) {
+  useCriticalFlow();
   // `route.params` pode vir vazio (tela reaberta sem parâmetros): sem este
   // cuidado, a desestruturação lançava erro e a tela ficava em branco.
   const tableId = route.params?.tableId ?? '';
@@ -83,20 +85,34 @@ export function CloseTableScreen({ navigation, route }: Props) {
     // lidos no início desta função, que podem estar desatualizados se outro
     // dispositivo pagou a mesma mesa dividida nesse meio-tempo.
     if (paymentResult.fullyPaid) {
-      const result = await closeTable(tableId);
-      if (result === 'ok') {
-        navigation.popToTop();
-        return;
+      try {
+        const result = await closeTable(tableId);
+        if (result === 'ok') {
+          navigation.popToTop();
+          return;
+        }
+        if (result === 'not-open' || result === 'not-found') {
+          // Outra pessoa fechou (ou removeu) a mesa nesse meio-tempo.
+          showAlert('Mesa já fechada', 'Esta mesa foi fechada em outro aparelho.');
+          navigation.popToTop();
+          return;
+        }
+        showAlert('Não foi possível fechar a mesa', 'Tente novamente em instantes.');
+      } catch (err) {
+        showAlert('Não foi possível fechar a mesa', 'Verifique sua conexão e tente novamente.');
       }
-      if (result === 'not-open' || result === 'not-found') {
-        // Outra pessoa fechou (ou removeu) a mesa nesse meio-tempo.
-        showAlert('Mesa já fechada', 'Esta mesa foi fechada em outro aparelho.');
-        navigation.popToTop();
-        return;
-      }
-      showAlert('Não foi possível fechar a mesa', 'Tente novamente em instantes.');
       setConfirming(false);
       return;
+    }
+
+    // Pagamento não aplicou de fato (mesa sumiu/fechou em outro aparelho
+    // nesse meio-tempo, ou já estava toda paga) — sem isso, o botão só
+    // voltava ao estado inicial em silêncio, parecendo que travou.
+    if (!paymentResult.ok) {
+      showAlert(
+        'Pagamento não registrado',
+        'Esta mesa pode ter sido fechada ou alterada em outro aparelho. Volte e confira a mesa antes de tentar de novo.'
+      );
     }
 
     setSelected(null);
@@ -105,19 +121,24 @@ export function CloseTableScreen({ navigation, route }: Props) {
 
   const handleCloseWithoutConsumption = async () => {
     setConfirming(true);
-    const result = await closeTable(tableId);
-    setConfirming(false);
-    setShowNoConsumptionConfirm(false);
-    if (result === 'ok') {
-      navigation.popToTop();
-      return;
+    try {
+      const result = await closeTable(tableId);
+      if (result === 'ok') {
+        navigation.popToTop();
+        return;
+      }
+      if (result === 'not-open' || result === 'not-found') {
+        showAlert('Mesa já fechada', 'Esta mesa foi fechada em outro aparelho.');
+        navigation.popToTop();
+        return;
+      }
+      showAlert('Não foi possível fechar a mesa', 'Tente novamente em instantes.');
+    } catch (err) {
+      showAlert('Não foi possível fechar a mesa', 'Verifique sua conexão e tente novamente.');
+    } finally {
+      setConfirming(false);
+      setShowNoConsumptionConfirm(false);
     }
-    if (result === 'not-open' || result === 'not-found') {
-      showAlert('Mesa já fechada', 'Esta mesa foi fechada em outro aparelho.');
-      navigation.popToTop();
-      return;
-    }
-    showAlert('Não foi possível fechar a mesa', 'Tente novamente em instantes.');
   };
 
   return (
@@ -164,7 +185,7 @@ export function CloseTableScreen({ navigation, route }: Props) {
               <View
                 style={[
                   styles.progressFill,
-                  { width: `${Math.min(100, (paidTotal / total) * 100)}%` },
+                  { width: `${total > 0 ? Math.min(100, (paidTotal / total) * 100) : 0}%` },
                 ]}
               />
             </View>

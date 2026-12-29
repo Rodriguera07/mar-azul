@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   FlatList,
   Image,
@@ -20,11 +20,13 @@ import { MissingTable } from '../components/MissingTable';
 import { ScreenBar } from '../components/ScreenBar';
 import { CATEGORY_ICONS, CATEGORY_LABELS } from '../data/menu';
 import { usePosStore } from '../context/usePosStore';
+import { useCriticalFlow } from '../hooks/useCriticalFlow';
 import { useResponsiveContent } from '../hooks/useResponsiveContent';
 import { RootStackParamList } from '../navigation/types';
 import { dashboardPalette } from '../theme/dashboardPalette';
 import { colors, elevationShadow, font, shape, spacing, typography } from '../theme';
 import { MenuCategory, MenuItem } from '../types';
+import { showAlert } from '../utils/alert';
 import { formatCurrency } from '../utils/format';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'AddItems'>;
@@ -50,6 +52,7 @@ function normalize(text: string): string {
 }
 
 export function AddItemsScreen({ navigation, route }: Props) {
+  useCriticalFlow();
   // `route.params` pode vir vazio (tela reaberta sem parâmetros): sem este
   // cuidado, a desestruturação lançava erro e a tela ficava em branco.
   const tableId = route.params?.tableId ?? '';
@@ -72,6 +75,22 @@ export function AddItemsScreen({ navigation, route }: Props) {
       return matchesCategory && matchesSearch;
     });
   }, [menuItems, activeCategory, search]);
+
+  // Conta dividida com pagamento já em andamento: lançar/alterar item agora
+  // desequilibraria o valor por pessoa de quem ainda vai pagar (mesma trava
+  // de usePosStore). Se isso acontecer enquanto a tela já está aberta (outro
+  // aparelho registrou o primeiro pagamento nesse meio-tempo), volta sozinho
+  // em vez de deixar os botões ali sem fazer nada.
+  const itemsLocked = !!table && table.splitEnabled && table.payments.length > 0;
+
+  useEffect(() => {
+    if (!itemsLocked) return;
+    showAlert(
+      'Conta dividida em andamento',
+      'Não dá para alterar itens com pagamentos já em andamento na divisão da conta.'
+    );
+    navigation.goBack();
+  }, [itemsLocked]);
 
   const totalItemsInCart = table?.items.reduce((sum, i) => sum + i.quantity, 0) ?? 0;
 
@@ -101,6 +120,7 @@ export function AddItemsScreen({ navigation, route }: Props) {
               style={styles.stepBtn}
               stateLayerColor={orderItem.quantity === 1 ? colors.danger : colors.onSurface}
               accessibilityLabel={`Diminuir quantidade de ${item.name}`}
+              disabled={itemsLocked}
               onPress={() =>
                 orderItem.quantity === 1
                   ? removeItem(tableId, orderItem.id)
@@ -118,6 +138,7 @@ export function AddItemsScreen({ navigation, route }: Props) {
               style={styles.stepBtn}
               stateLayerColor={colors.onSurface}
               accessibilityLabel={`Aumentar quantidade de ${item.name}`}
+              disabled={itemsLocked}
               onPress={() => incrementItem(tableId, orderItem.id)}
             >
               <Ionicons name="add" size={16} color={colors.textPrimary} />
@@ -126,6 +147,7 @@ export function AddItemsScreen({ navigation, route }: Props) {
         ) : (
           <AnimatedPressable
             style={styles.addBtn}
+            disabled={itemsLocked}
             stateLayerColor={colors.white}
             accessibilityLabel={`Adicionar ${item.name}`}
             onPress={() => addItem(tableId, item, 1)}

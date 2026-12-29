@@ -11,7 +11,7 @@ import { BrandHeader } from '../components/BrandHeader';
 import { TableCard } from '../components/TableCard';
 import { useAuthStore } from '../context/useAuthStore';
 import {
-  getClosedTablesToday,
+  compareTableLabel,
   getOpenTables,
   getTableCurrentTotal,
   getTodayRevenue,
@@ -78,7 +78,6 @@ export function DashboardScreen({ navigation }: Props) {
   const endDay = usePosStore((s) => s.endDay);
 
   const openTables = getOpenTables(tables);
-  const closedTables = getClosedTablesToday(tables);
   const revenue = getTodayRevenue(closedSalesToday);
   const openTablesTotal = openTables.reduce((sum, t) => sum + getTableCurrentTotal(t), 0);
   const topItems = getTopSellingItems(tables, closedSalesToday, TOP_ITEMS_COUNT);
@@ -135,7 +134,12 @@ export function DashboardScreen({ navigation }: Props) {
         .sort((a, b) => b.openedAt.localeCompare(a.openedAt)),
     [openTables, notifSeenAt]
   );
-  const avgTicket = closedTables.length > 0 ? revenue / closedTables.length : 0;
+  // `closedSalesToday` (não `tables` filtrado por status) porque já vem com o
+  // mesmo corte de tempo do faturamento (`salesWindowStart`) — mesas fechadas
+  // de um turno anterior que ainda não foram limpas pelo "Encerrar o Dia" não
+  // entram aqui, então essa contagem nunca fica fora de sincronia com `revenue`.
+  const closedCountToday = closedSalesToday.length;
+  const avgTicket = closedCountToday > 0 ? revenue / closedCountToday : 0;
   const { main: revenueMain, cents: revenueCents } = splitCurrencyParts(revenue);
 
   const today = new Date();
@@ -175,8 +179,8 @@ export function DashboardScreen({ navigation }: Props) {
 
   const greeting = getGreeting(today.getHours());
   const initial = (userName ?? 'G').trim().charAt(0).toUpperCase();
-  // Blocos na ordem em que as mesas foram abertas (a mais antiga primeiro).
-  const orderedTables = [...openTables].sort((a, b) => a.openedAt.localeCompare(b.openedAt));
+  // Blocos em ordem numérica do número da mesa, igual à tela de Mesas.
+  const orderedTables = [...openTables].sort(compareTableLabel);
 
   return (
     <View style={styles.root}>
@@ -299,7 +303,7 @@ export function DashboardScreen({ navigation }: Props) {
               <View style={styles.metricDivider} />
               <View style={styles.metricCol}>
                 <Text style={styles.metricValue} numberOfLines={1}>
-                  {closedTables.length}
+                  {closedCountToday}
                 </Text>
                 <Text style={styles.metricLabel}>Fechadas</Text>
               </View>

@@ -211,7 +211,7 @@ export const CATEGORY_ICONS: Record<string, keyof typeof Ionicons.glyphMap> = {
 // Camarão") é redundante, então tiramos o prefixo e mostramos só "Camarão".
 // Um nome que era só "Porção" (sem dizer de quê) vira string vazia e é
 // descartado: era digitação incompleta, nunca um prato de verdade.
-function stripPortionPrefix(name: string): string {
+export function stripPortionPrefix(name: string): string {
   return name.replace(/^por[cç][aã]o(\s+de)?\s*/i, '').trim();
 }
 

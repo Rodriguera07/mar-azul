@@ -4,6 +4,7 @@ import { Animated, Easing, Modal, Pressable, ScrollView, StyleSheet, Text, View 
 import { catalogItems, type MenuCatalog } from '../data/menu';
 import { colors, elevationShadow, font, shape, spacing } from '../theme';
 import { dashboardPalette } from '../theme/dashboardPalette';
+import { MenuItem } from '../types';
 import { Button } from './Button';
 import { PriceChangeList, pickPriceExamples } from './PriceChangeList';
 
@@ -14,6 +15,11 @@ interface Props {
   from: MenuCatalog;
   to: MenuCatalog;
   status: CatalogSwitchStatus;
+  // Cardápio REAL da organização agora (com preços que o admin já pode ter
+  // editado manualmente) — usado como lado "atual" do comparativo de preços,
+  // em vez da tabela padrão do catálogo, que pode não bater com o que a casa
+  // está cobrando de fato.
+  currentMenuItems: MenuItem[];
   // Há edições no rascunho da tela de Cardápio que a troca vai descartar.
   hasUnsavedChanges: boolean;
   onConfirm: () => void;
@@ -23,10 +29,10 @@ interface Props {
 const SHORT_LABEL: Record<MenuCatalog, string> = { novo: 'Novo', antigo: 'Antigo' };
 const LONG_LABEL: Record<MenuCatalog, string> = { novo: 'cardápio novo', antigo: 'cardápio antigo' };
 
-// Alguns itens que mudam de preço entre os dois cardápios, para o admin ter
-// noção do que muda antes de confirmar.
-function priceExamples(from: MenuCatalog, to: MenuCatalog) {
-  return pickPriceExamples(catalogItems(from), catalogItems(to));
+// Alguns itens que mudam de preço entre o cardápio real da casa e o catálogo
+// de destino, para o admin ter noção do que muda antes de confirmar.
+function priceExamples(currentMenuItems: MenuItem[], to: MenuCatalog) {
+  return pickPriceExamples(currentMenuItems, catalogItems(to));
 }
 
 function InfoRow({ icon, text }: { icon: keyof typeof Ionicons.glyphMap; text: string }) {
@@ -43,9 +49,21 @@ function InfoRow({ icon, text }: { icon: keyof typeof Ionicons.glyphMap; text: s
 // Janela de troca de cardápio (novo ⇄ antigo), no visual do app — substitui as
 // caixas de confirmação/alerta padrão do navegador, que destoavam do resto da
 // interface. Confirmação, andamento, sucesso e erro acontecem na mesma janela.
-export function CatalogSwitchModal({ visible, from, to, status, hasUnsavedChanges, onConfirm, onClose }: Props) {
+export function CatalogSwitchModal({
+  visible,
+  from,
+  to,
+  status,
+  currentMenuItems,
+  hasUnsavedChanges,
+  onConfirm,
+  onClose,
+}: Props) {
   const appear = useRef(new Animated.Value(0)).current;
-  const { examples, total } = useMemo(() => priceExamples(from, to), [from, to]);
+  const { examples, total } = useMemo(
+    () => priceExamples(currentMenuItems, to),
+    [currentMenuItems, to]
+  );
   const saving = status === 'saving';
 
   useEffect(() => {

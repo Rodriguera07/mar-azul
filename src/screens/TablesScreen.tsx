@@ -6,7 +6,7 @@ import { AnimatedPressable } from '../components/AnimatedPressable';
 import { BrandHeader } from '../components/BrandHeader';
 import { LiveBadge } from '../components/LiveStatus';
 import { TableCard } from '../components/TableCard';
-import { getOpenTables, getTableCurrentTotal, usePosStore } from '../context/usePosStore';
+import { compareTableLabel, getOpenTables, getTableCurrentTotal, usePosStore } from '../context/usePosStore';
 import { useTick } from '../hooks/useTick';
 import { useResponsiveContent, widthForColumns } from '../hooks/useResponsiveContent';
 import { TabScreenProps } from '../navigation/types';
@@ -34,8 +34,9 @@ export function TablesScreen({ navigation }: Props) {
   const isAttention = (openedAt: string) =>
     (Date.now() - new Date(openedAt).getTime()) / 60000 >= ATTENTION_MINUTES;
   const attentionCount = openTables.filter((t) => isAttention(t.openedAt)).length;
-  // Blocos na ordem em que as mesas foram abertas (a mais antiga primeiro).
-  const ordered = [...openTables].sort((a, b) => a.openedAt.localeCompare(b.openedAt));
+  // Blocos em ordem numérica do número da mesa (não na ordem em que foram
+  // abertas) — assim o garçom acha a mesa pelo número, sem precisar caçar.
+  const ordered = [...openTables].sort(compareTableLabel);
   const shown = filter === 'attention' ? ordered.filter((t) => isAttention(t.openedAt)) : ordered;
 
   return (

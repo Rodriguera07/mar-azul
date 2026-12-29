@@ -16,6 +16,7 @@ import {
 } from '../data/menu';
 import {
   clearClosedTablesAndSummarize,
+  closeTableDirect,
   closeTableTransaction,
   getClosedSalesSince,
   getDaySummary,
@@ -48,6 +49,7 @@ import {
   PAID_EPSILON,
   computeNextPaymentAmount,
   computeTotals,
+  isPaidInFull,
   round2,
 } from '../utils/billing';
 import { formatDateKey } from '../utils/format';
@@ -147,7 +149,6 @@ const pendingOps = new Map<string, number>();
 // pagamento/fechamento lia o documento do servidor antes da escrita do item
 // chegar lá).
 const pendingWrites = new Map<string, Promise<unknown>>();
-let lastRemote: Table[] = [];
 
 function mergeRemote(remote: Table[], local: Table[]): Table[] {
   return remote.map((t) => {
@@ -233,12 +234,14 @@ function commitItems(
         return;
       }
       pendingOps.delete(tableId);
-      // Última gravação da mesa terminou: assume a versão do servidor, que já
-      // inclui o que outras pessoas lançaram no meio tempo.
-      const state = usePosStore.getState();
-      if (lastRemote.some((t) => t.id === tableId)) {
-        usePosStore.setState({ tables: mergeRemote(lastRemote, state.tables) });
-      }
+      // Não força a mesa para `lastRemote` aqui: esse é o último snapshot
+      // RECEBIDO, que pode ser anterior à gravação que acabou de ser
+      // confirmada pelo servidor (a confirmação da escrita e a chegada do
+      // snapshot do listener não têm ordem garantida). Forçar nesse caso
+      // revertia o item/quantidade recém-lançado na tela até o snapshot
+      // certo chegar. O snapshot desta própria gravação sempre chega — e,
+      // como pendingOps já está zerado, o handler de subscribeTables vai
+      // aplicá-lo sem precisar de ajuda daqui.
     });
   pendingWrites.set(tableId, task);
   return task;
@@ -282,12 +285,10 @@ export const usePosStore = create<PosState>((set, get) => ({
 
     set({ orgId, currentUser: user, currentDay: formatDateKey() });
 
-    lastRemote = [];
     pendingOps.clear();
     pendingWrites.clear();
     let firstTablesSnapshot = true;
     tablesUnsubscribe = subscribeTables(orgId, (remote) => {
-      lastRemote = remote;
       const local = get().tables;
       const merged = mergeRemote(remote, local);
       // A primeira leitura é o estado atual (histórico), não novidade.
@@ -396,7 +397,6 @@ export const usePosStore = create<PosState>((set, get) => ({
 
   teardownOrgSync: () => {
     syncGeneration += 1;
-    lastRemote = [];
     pendingOps.clear();
     pendingWrites.clear();
     clearLiveEvents();
@@ -536,6 +536,10 @@ export const usePosStore = create<PosState>((set, get) => ({
       return;
     }
 
+    // Atualização local otimista: sem ela, dois toques rápidos em "Salvar"
+    // (ex.: corrigir o nome de novo logo em seguida) liam o mesmo `table.label`
+    // antigo do `get()` até o round-trip do primeiro voltar.
+    set({ tables: tables.map((t) => (t.id === tableId ? { ...t, label: trimmed } : t)) });
     updateTable(orgId, tableId, { label: trimmed }).catch(
       warnAndAlert('renomear mesa', 'Não foi possível renomear a mesa')
     );
@@ -555,6 +559,17 @@ export const usePosStore = create<PosState>((set, get) => ({
     if (!orgId || !currentUser) return;
     const table = tables.find((t) => t.id === tableId);
     if (!table) return;
+    // Com a conta dividida e pelo menos uma pessoa já paga, o valor por
+    // pessoa já foi usado para cobrar quem pagou — lançar mais item agora
+    // mudaria o total e desequilibraria a divisão das pessoas seguintes sem
+    // nenhum aviso. Mesma trava que já existe para taxa de serviço/divisão.
+    if (table.splitEnabled && table.payments.length > 0) {
+      showAlert(
+        'Conta dividida em andamento',
+        'Não dá para lançar novos itens com pagamentos já em andamento na divisão da conta.'
+      );
+      return;
+    }
 
     // Id da linha gerado uma vez, fora da transação (que pode rodar de novo):
     // assim a mesma linha não é criada duas vezes numa nova tentativa.
@@ -611,6 +626,15 @@ export const usePosStore = create<PosState>((set, get) => ({
     if (!orgId) return;
     const table = tables.find((t) => t.id === tableId);
     if (!table) return;
+    // Mesma trava de addItem: não mexe na quantidade com a divisão da conta
+    // já em pagamento.
+    if (table.splitEnabled && table.payments.length > 0) {
+      showAlert(
+        'Conta dividida em andamento',
+        'Não dá para alterar itens com pagamentos já em andamento na divisão da conta.'
+      );
+      return;
+    }
     const items = table.items.map((i) =>
       i.id === orderItemId ? { ...i, quantity: i.quantity + 1 } : i
     );
@@ -629,6 +653,15 @@ export const usePosStore = create<PosState>((set, get) => ({
     if (!orgId) return;
     const table = tables.find((t) => t.id === tableId);
     if (!table) return;
+    // Mesma trava de addItem: não mexe na quantidade com a divisão da conta
+    // já em pagamento.
+    if (table.splitEnabled && table.payments.length > 0) {
+      showAlert(
+        'Conta dividida em andamento',
+        'Não dá para alterar itens com pagamentos já em andamento na divisão da conta.'
+      );
+      return;
+    }
     const items = table.items
       .map((i) => (i.id === orderItemId ? { ...i, quantity: i.quantity - 1 } : i))
       .filter((i) => i.quantity > 0);
@@ -650,6 +683,15 @@ export const usePosStore = create<PosState>((set, get) => ({
     if (!orgId) return;
     const table = tables.find((t) => t.id === tableId);
     if (!table) return;
+    // Mesma trava de addItem: não mexe na quantidade com a divisão da conta
+    // já em pagamento.
+    if (table.splitEnabled && table.payments.length > 0) {
+      showAlert(
+        'Conta dividida em andamento',
+        'Não dá para remover itens com pagamentos já em andamento na divisão da conta.'
+      );
+      return;
+    }
     const items = table.items.filter((i) => i.id !== orderItemId);
     set({ tables: withItems(tables, tableId, items) });
     commitItems(
@@ -669,7 +711,13 @@ export const usePosStore = create<PosState>((set, get) => ({
     // o total já foi usado para calcular a parcela de quem pagou — mudar a
     // taxa de serviço agora deixaria a divisão desigual sem aviso nenhum.
     if (!table || table.payments.length > 0) return;
-    updateTable(orgId, tableId, { serviceFeeEnabled: !table.serviceFeeEnabled }).catch(
+    // Atualização local otimista: sem ela, dois toques rápidos no switch
+    // liam o mesmo `serviceFeeEnabled` antigo do `get()` até o round-trip do
+    // primeiro toque voltar, e o segundo toque virava um no-op (parecia que
+    // só um dos dois toques "pegou", ou que o switch tinha voltado sozinho).
+    const next = !table.serviceFeeEnabled;
+    set({ tables: tables.map((t) => (t.id === tableId ? { ...t, serviceFeeEnabled: next } : t)) });
+    updateTable(orgId, tableId, { serviceFeeEnabled: next }).catch(
       warnAndAlert('atualizar taxa de serviço', 'Não foi possível atualizar a taxa de serviço')
     );
   },
@@ -679,7 +727,9 @@ export const usePosStore = create<PosState>((set, get) => ({
     if (!orgId) return;
     const table = tables.find((t) => t.id === tableId);
     if (!table || table.payments.length > 0) return;
-    updateTable(orgId, tableId, { splitEnabled: !table.splitEnabled }).catch(
+    const next = !table.splitEnabled;
+    set({ tables: tables.map((t) => (t.id === tableId ? { ...t, splitEnabled: next } : t)) });
+    updateTable(orgId, tableId, { splitEnabled: next }).catch(
       warnAndAlert('atualizar divisão de conta', 'Não foi possível atualizar a divisão da conta')
     );
   },
@@ -690,6 +740,7 @@ export const usePosStore = create<PosState>((set, get) => ({
     const table = tables.find((t) => t.id === tableId);
     if (!table || table.payments.length > 0) return;
     const clamped = Math.min(MAX_SPLIT_COUNT, Math.max(MIN_SPLIT_COUNT, Math.round(count)));
+    set({ tables: tables.map((t) => (t.id === tableId ? { ...t, splitCount: clamped } : t)) });
     updateTable(orgId, tableId, { splitCount: clamped }).catch(
       warnAndAlert('atualizar divisão de conta', 'Não foi possível atualizar a divisão da conta')
     );
@@ -711,12 +762,39 @@ export const usePosStore = create<PosState>((set, get) => ({
     // recalculados no servidor a partir do documento fresco, pra dois
     // pagamentos simultâneos na mesma mesa dividida (dois garçons cobrando
     // ao mesmo tempo) não se sobrescreverem.
-    const result = await recordPaymentTransaction(orgId, tableId, {
-      id: generateId('pay'),
-      method,
-      paidAt: new Date().toISOString(),
-    });
-    if (result.status !== 'ok') return { ok: result.status === 'already-paid', fullyPaid: result.fullyPaid };
+    let amount: number;
+    let fullyPaid: boolean;
+    try {
+      const result = await recordPaymentTransaction(orgId, tableId, {
+        id: generateId('pay'),
+        method,
+        paidAt: new Date().toISOString(),
+      });
+      if (result.status !== 'ok') return { ok: result.status === 'already-paid', fullyPaid: result.fullyPaid };
+      amount = result.amount;
+      fullyPaid = result.fullyPaid;
+    } catch (err: any) {
+      if (err?.code !== 'unavailable') throw err;
+      // Sem conexão, a transação não roda (exige ida e volta ao servidor).
+      // Calcula a partir do estado já em tela (mesma conta que o servidor
+      // faria) e grava direto — o Firestore enfileira e envia sozinho ao
+      // reconectar, igual já acontece com itens lançados offline. Perde a
+      // proteção contra dois pagamentos simultâneos na mesma mesa dividida,
+      // mas só quando os dois aparelhos estão offline ao mesmo tempo — nesse
+      // caso não existe mesmo como consultar o servidor pra evitar a corrida.
+      amount = computeNextPaymentAmount(table);
+      if (amount <= 0) return { ok: true, fullyPaid: isPaidInFull(table) };
+      const payment: SplitPayment = { id: generateId('pay'), method, paidAt: new Date().toISOString(), amount };
+      const payments = [...table.payments, payment];
+      try {
+        await updateTable(orgId, tableId, { payments });
+      } catch (e) {
+        warnAndAlert('registrar pagamento', 'Não foi possível registrar o pagamento')(e);
+        return { ok: false, fullyPaid: false };
+      }
+      set({ tables: get().tables.map((t) => (t.id === tableId ? { ...t, payments } : t)) });
+      fullyPaid = isPaidInFull({ ...table, payments });
+    }
 
     logAuditEvent({
       orgId,
@@ -725,14 +803,14 @@ export const usePosStore = create<PosState>((set, get) => ({
       type: 'payment_recorded',
       tableId,
       tableLabel: table.label,
-      detail: `${PAYMENT_METHOD_LABEL[method]} · ${result.amount.toFixed(2)}`,
+      detail: `${PAYMENT_METHOD_LABEL[method]} · ${amount.toFixed(2)}`,
     });
     notifyAdmins(
       orgId,
       'Pagamento registrado',
-      `${currentUser.displayName} registrou ${PAYMENT_METHOD_LABEL[method]} (R$ ${result.amount.toFixed(2)}) na mesa ${table.label}.`
+      `${currentUser.displayName} registrou ${PAYMENT_METHOD_LABEL[method]} (R$ ${amount.toFixed(2)}) na mesa ${table.label}.`
     );
-    return { ok: true, fullyPaid: result.fullyPaid };
+    return { ok: true, fullyPaid };
   },
 
   closeTable: async (tableId) => {
@@ -746,12 +824,73 @@ export const usePosStore = create<PosState>((set, get) => ({
     await waitPendingWrites(tableId);
 
     const saleId = generateId('sale');
-    const result = await closeTableTransaction(orgId, tableId, saleId, {
-      userId: currentUser.uid,
-      userName: currentUser.displayName,
-    });
+    let result: CloseTableResult;
+    try {
+      result = await closeTableTransaction(orgId, tableId, saleId, {
+        userId: currentUser.uid,
+        userName: currentUser.displayName,
+      });
+    } catch (err: any) {
+      if (err?.code !== 'unavailable') throw err;
+      // Mesmo caso do recordPayment: sem conexão, valida com o que já está
+      // em tela (mesma regra que o servidor aplicaria) e grava direto num
+      // writeBatch — fica na fila do Firestore e sai sozinho ao reconectar.
+      if (table.status !== 'open') {
+        result = 'not-open';
+      } else if (!isPaidInFull(table)) {
+        result = 'unpaid';
+      } else {
+        const { subtotal, serviceFeeAmount, total } = computeTotals(table.items, table.serviceFeeEnabled);
+        const closedAt = new Date().toISOString();
+        const sale: ClosedSale = {
+          id: saleId,
+          tableLabel: table.label,
+          waiterName: table.waiterName,
+          items: table.items,
+          subtotal,
+          serviceFeeAmount,
+          total,
+          payments: table.payments,
+          openedAt: table.openedAt,
+          closedAt,
+          openedByUserId: table.openedByUserId,
+          openedByUserName: table.openedByUserName,
+          closedByUserId: currentUser.uid,
+          closedByUserName: currentUser.displayName,
+        };
+        await closeTableDirect(orgId, tableId, saleId, sale, {
+          status: 'closed',
+          closedAt,
+          subtotal,
+          serviceFeeAmount,
+          total,
+          closedByUserId: currentUser.uid,
+          closedByUserName: currentUser.displayName,
+        });
+        result = 'ok';
+      }
+    }
 
     if (result === 'ok') {
+      // Atualização local otimista: sem ela, o snapshot do Firestore que
+      // confirma o próprio fechamento chega com `status` ainda "antigo" no
+      // estado local (nunca tinha sido atualizado), e announceRemoteChanges
+      // interpreta isso como OUTRO aparelho tendo fechado a mesa — a própria
+      // pessoa que fechou via o toast "Mesa X foi fechada" como se fosse
+      // novidade de outra pessoa.
+      set({
+        tables: get().tables.map((t) =>
+          t.id === tableId
+            ? {
+                ...t,
+                status: 'closed' as const,
+                closedAt: new Date().toISOString(),
+                closedByUserId: currentUser.uid,
+                closedByUserName: currentUser.displayName,
+              }
+            : t
+        ),
+      });
       logAuditEvent({
         orgId,
         userId: currentUser.uid,
@@ -853,8 +992,18 @@ export function getOpenTables(tables: Table[]): Table[] {
   return tables.filter((t) => t.status === 'open');
 }
 
-export function getClosedTablesToday(tables: Table[]): Table[] {
-  return tables.filter((t) => t.status === 'closed');
+// Ordena pelo número da mesa (não pelo texto): "2" vem antes de "10", em vez
+// da ordem alfabética ("10" < "2"). Rótulos sem número (ex.: "Balcão") vão
+// para o fim, em ordem alfabética entre si.
+export function compareTableLabel(a: Table, b: Table): number {
+  const na = Number(a.label);
+  const nb = Number(b.label);
+  const aIsNum = a.label.trim() !== '' && Number.isFinite(na);
+  const bIsNum = b.label.trim() !== '' && Number.isFinite(nb);
+  if (aIsNum && bIsNum) return na - nb;
+  if (aIsNum) return -1;
+  if (bIsNum) return 1;
+  return a.label.localeCompare(b.label, 'pt-BR');
 }
 
 export function getTableCurrentTotal(table: Table): number {

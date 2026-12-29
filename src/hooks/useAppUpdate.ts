@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Platform } from 'react-native';
+import { isInCriticalFlow } from '../utils/criticalFlow';
 
 // O app instalado no celular (PWA) é uma aba "congelada": se fica aberto o dia
 // todo ou volta do segundo plano, continua rodando o código de quando foi
@@ -19,9 +20,12 @@ const AUTO_RELOAD_AFTER_HIDDEN_MS = 60 * 1000;
 // depender só do toque ou de um tempo longo em segundo plano.
 const AUTO_APPLY_IDLE_MS = 20 * 1000;
 
-// Mesma checagem usada no resetScroll do index.html: não recarrega com
-// alguém no meio de uma edição (perderia o que não foi salvo ainda).
+// Não recarrega com alguém no meio de uma operação (perderia o que não foi
+// salvo ainda) — nem com um campo de texto focado, nem no meio de um fluxo
+// que se faz só por toques (abrir mesa, lançar pedido, fechar mesa), onde
+// nenhum input fica focado mas ainda há escolhas não confirmadas na tela.
 function isUserBusy(): boolean {
+  if (isInCriticalFlow()) return true;
   if (typeof document === 'undefined') return false;
   const a = document.activeElement as HTMLElement | null;
   return !!a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA' || a.isContentEditable);
@@ -131,7 +135,15 @@ export function useAppUpdate(): { updateAvailable: boolean; notes: ReleaseNotes 
       const wasAway = hiddenAt !== null ? Date.now() - hiddenAt : 0;
       hiddenAt = null;
       if (found && wasAway > AUTO_RELOAD_AFTER_HIDDEN_MS) {
-        applyUpdate();
+        // Ficar em segundo plano não garante que ninguém estava no meio de
+        // algo: no mobile, trocar de app não tira o foco do campo de texto
+        // nem desmonta a tela. Mesma checagem do auto-apply por ociosidade —
+        // se ocupado, só agenda e tenta nas próximas checagens.
+        if (isUserBusy()) {
+          scheduleAutoApply();
+        } else {
+          applyUpdate();
+        }
         return;
       }
       check();

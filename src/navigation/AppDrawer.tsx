@@ -1,7 +1,7 @@
 import { createDrawerNavigator } from '@react-navigation/drawer';
 import React from 'react';
 import { useWindowDimensions } from 'react-native';
-import { isAppleMobileWeb } from '../config/firebase';
+import { isAppleMobileWeb } from '../utils/platform';
 import { AppDrawerContent } from './AppDrawerContent';
 import { AppStack } from './AppStack';
 import { colors } from '../theme';

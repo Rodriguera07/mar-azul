@@ -268,21 +268,32 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
       const nowIso = new Date().toISOString();
       const orgRef = doc(collection(db, 'organizations'));
-      await setDoc(orgRef, { name: orgName.trim(), ownerId: uid, createdAt: nowIso });
+      try {
+        await setDoc(orgRef, { name: orgName.trim(), ownerId: uid, createdAt: nowIso });
 
-      const batch = writeBatch(db);
-      batch.set(doc(db, 'users', uid), { orgId: orgRef.id, role: 'admin' });
-      batch.set(doc(db, 'organizations', orgRef.id, 'users', uid), {
-        uid,
-        orgId: orgRef.id,
-        email: email.trim(),
-        displayName: displayName.trim(),
-        role: 'admin',
-        active: true,
-        createdAt: nowIso,
-        createdBy: uid,
-      });
-      await batch.commit();
+        const batch = writeBatch(db);
+        batch.set(doc(db, 'users', uid), { orgId: orgRef.id, role: 'admin' });
+        batch.set(doc(db, 'organizations', orgRef.id, 'users', uid), {
+          uid,
+          orgId: orgRef.id,
+          email: email.trim(),
+          displayName: displayName.trim(),
+          role: 'admin',
+          active: true,
+          createdAt: nowIso,
+          createdBy: uid,
+        });
+        await batch.commit();
+      } catch (writeErr) {
+        // Sem isso, uma falha aqui (rede, regra do Firestore) deixava uma
+        // conta órfã no Firebase Auth: sem organização, sem perfil, e com o
+        // e-mail permanentemente preso em "auth/email-already-in-use" para
+        // qualquer nova tentativa de cadastro. Desfaz a criação do Auth para
+        // que o autocadastro seja tudo-ou-nada (mesma proteção que já existe
+        // em createOrgUser, para o cadastro de funcionário por um admin).
+        await deleteUser(credential.user).catch(() => {});
+        throw writeErr;
+      }
 
       await logAuditEvent({
         orgId: orgRef.id,

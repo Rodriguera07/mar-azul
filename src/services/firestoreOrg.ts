@@ -325,6 +325,27 @@ export async function closeTableTransaction(
   });
 }
 
+// Fecha a mesa SEM transação (grava a venda e atualiza a mesa num
+// `writeBatch`) — usada só como fallback de `closeTable` em usePosStore
+// quando a transação falha por falta de conexão (`runTransaction` exige um
+// round-trip ao servidor; não funciona offline). Um `writeBatch`, como
+// qualquer outra escrita comum, fica na fila local do Firestore e é enviado
+// sozinho ao reconectar — mesmo comportamento que já existe para itens
+// (ver mutateTableItems/commitItems). Quem chama já validou localmente que a
+// mesa está aberta e paga antes de montar `sale`/`tablePatch`.
+export function closeTableDirect(
+  orgId: string,
+  tableId: string,
+  saleId: string,
+  sale: ClosedSale,
+  tablePatch: Partial<Table>
+): Promise<void> {
+  const batch = writeBatch(db);
+  batch.set(doc(closedSalesCol(orgId), saleId), sale);
+  batch.update(doc(tablesCol(orgId), tableId), tablePatch);
+  return batch.commit();
+}
+
 interface DaySummaryRollup {
   date: string;
   totalRevenue: number;

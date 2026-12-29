@@ -25,6 +25,7 @@ import {
   CATEGORY_ICONS,
   CATEGORY_LABELS,
   MENU_CATALOG_LABELS,
+  stripPortionPrefix,
   type MenuCatalog,
 } from '../data/menu';
 import { usePosStore } from '../context/usePosStore';
@@ -236,7 +237,14 @@ export function MenuManagementScreen({ navigation }: Props) {
   };
 
   const handleSave = async () => {
-    const invalidCount = draft.filter((i) => !i.name.trim() || i.price <= 0).length;
+    // Em "Porções", o prefixo ("Porção"/"Porção de") é removido na leitura
+    // (ver normalizePortionItems) — um item que vira nome vazio depois disso
+    // (ex.: nome digitado como só "Porção") precisa ser barrado aqui, senão
+    // ele passa na validação, salva, e some da lista sozinho na próxima
+    // leitura do cardápio, sem nenhum aviso.
+    const effectiveName = (i: { category: string; name: string }) =>
+      i.category === 'porcoes' ? stripPortionPrefix(i.name) : i.name.trim();
+    const invalidCount = draft.filter((i) => !effectiveName(i) || i.price <= 0).length;
     if (invalidCount > 0) {
       setDialog({ kind: 'invalid', count: invalidCount });
       return;
@@ -529,6 +537,7 @@ export function MenuManagementScreen({ navigation }: Props) {
         from={catalogSwitch?.from ?? menuCatalog}
         to={catalogSwitch?.to ?? menuCatalog}
         status={catalogSwitch?.status ?? 'confirm'}
+        currentMenuItems={menuItems}
         hasUnsavedChanges={isDirty}
         onConfirm={handleConfirmCatalog}
         onClose={handleCloseCatalogModal}

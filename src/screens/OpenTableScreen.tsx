@@ -15,9 +15,11 @@ import { AnimatedPressable } from '../components/AnimatedPressable';
 import { Button } from '../components/Button';
 import { ScreenBar } from '../components/ScreenBar';
 import { usePosStore } from '../context/usePosStore';
+import { useCriticalFlow } from '../hooks/useCriticalFlow';
 import { useResponsiveContent } from '../hooks/useResponsiveContent';
 import { RootStackParamList } from '../navigation/types';
 import { colors, font, shape, spacing, typography } from '../theme';
+import { showAlert } from '../utils/alert';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'OpenTable'>;
 
@@ -33,6 +35,7 @@ function findDuplicateLabel(tables: { status: string; label: string }[], label: 
 }
 
 export function OpenTableScreen({ navigation }: Props) {
+  useCriticalFlow();
   const openTable = usePosStore((s) => s.openTable);
   const tables = usePosStore((s) => s.tables);
   const [label, setLabel] = useState('');
@@ -59,7 +62,13 @@ export function OpenTableScreen({ navigation }: Props) {
       return;
     }
     const id = openTable(label, waiterName);
-    if (!id) return;
+    if (!id) {
+      // Não é duplicata (já checado acima) — sessão ainda carregando/sem
+      // organização. Sem este aviso, o botão parecia simplesmente não
+      // responder.
+      showAlert('Não foi possível abrir a mesa', 'Aguarde um instante e tente novamente.');
+      return;
+    }
     navigation.replace('TableDetail', { tableId: id });
   };
 

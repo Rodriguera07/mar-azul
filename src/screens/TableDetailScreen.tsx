@@ -50,6 +50,12 @@ export function TableDetailScreen({ navigation, route }: Props) {
   const { subtotal, serviceFeeAmount, total } = computeTotals(table.items, table.serviceFeeEnabled);
 
   const splitLocked = table.payments.length > 0;
+  // Trava específica dos itens: só entra em jogo com a conta dividida e pelo
+  // menos um pagamento já em andamento (ver addItem/incrementItem/etc. em
+  // usePosStore) — mudar o consumo nesse momento desequilibraria o valor por
+  // pessoa de quem ainda vai pagar. Fora da divisão, lançar mais item depois
+  // de um pagamento normal (mesa não dividida) é um fluxo válido.
+  const itemsLocked = table.splitEnabled && splitLocked;
   const paidCount = getPaidPeopleCount(table);
   const perPerson = getSplitUnitAmount(table);
 
@@ -90,6 +96,10 @@ export function TableDetailScreen({ navigation, route }: Props) {
               style={styles.addBtn}
               scaleTo={0.94}
               stateLayerColor={colors.white}
+              disabled={itemsLocked}
+              accessibilityLabel={
+                itemsLocked ? 'Adicionar Itens (bloqueado: divisão em pagamento)' : 'Adicionar Itens'
+              }
               onPress={() => navigation.navigate('AddItems', { tableId })}
             >
               <Ionicons name="add-circle" size={20} color={colors.textInverse} />
@@ -110,7 +120,7 @@ export function TableDetailScreen({ navigation, route }: Props) {
               <OrderItemRow
                 key={item.id}
                 item={item}
-                editable={isOpen}
+                editable={isOpen && !itemsLocked}
                 onIncrement={() => incrementItem(tableId, item.id)}
                 onDecrement={() => decrementItem(tableId, item.id)}
                 onRemove={() => removeItem(tableId, item.id)}

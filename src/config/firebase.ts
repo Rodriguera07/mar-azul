@@ -16,6 +16,7 @@ import {
 } from 'firebase/firestore';
 import { Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { isAppleMobileWeb } from '../utils/platform';
 
 // `getReactNativePersistence` existe no build de React Native do SDK (usado em
 // runtime graças à condição "react-native" configurada em metro.config.js),
@@ -93,14 +94,7 @@ export const auth: Auth =
 // de o app voltar do segundo plano ou trocar de Wi-Fi para 4G/5G. O sintoma é
 // tela carregando para sempre (getDoc nunca responde) ou dados que param de
 // atualizar. No iOS usamos long polling (requisições HTTP comuns), que é mais
-// lento por alguns milissegundos mas não trava. iPadOS se apresenta como Mac,
-// por isso a checagem extra de toque.
-export const isAppleMobileWeb: boolean =
-  Platform.OS === 'web' &&
-  typeof navigator !== 'undefined' &&
-  (/iPad|iPhone|iPod/i.test(navigator.userAgent || '') ||
-    (navigator.platform === 'MacIntel' && (navigator.maxTouchPoints ?? 0) > 1));
-
+// lento por alguns milissegundos mas não trava.
 export const db: Firestore = initializeFirestore(app, {
   localCache: Platform.OS === 'web' ? memoryLocalCache() : persistentLocalCache(),
   // O app usa `campo?: string` (undefined) para "sem valor" em vários tipos
